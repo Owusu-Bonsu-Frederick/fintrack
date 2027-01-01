@@ -5,6 +5,9 @@ import {
   currentMonthKey,
   DEFAULT_BUDGETS,
   reconcileBudgetHistory,
+  parseBudgetAmount,
+  sumBudgetAllocations,
+  reconcileMonthlyBudgetHistory,
 } from '../src/context/financeData.js';
 
 const now = new Date(2027, 0, 3);
@@ -75,4 +78,32 @@ test('month deletion removes only the empty month and clear-all removes history'
   assert.deepEqual(Object.keys(remaining), ['2026-11']);
   assert.equal(remaining['2026-11'].Food.spent, 40);
   assert.deepEqual(reconcile([], original), {});
+});
+
+test('budget amount accepts zero and two decimal places, rejects invalid amounts', () => {
+  for (const [value, expected] of [['0', 0], ['4000', 4000], ['123.45', 123.45], [' 100.5 ', 100.5]]) {
+    assert.equal(parseBudgetAmount(value), expected);
+  }
+  for (const value of ['', ' ', '-1', '100.001', 'NaN', 'Infinity', '1e9', '999999999999999999999', null]) {
+    assert.equal(parseBudgetAmount(value), null);
+  }
+});
+
+test('allocation totals preserve legacy category settings and round pesewas', () => {
+  assert.equal(sumBudgetAllocations(DEFAULT_BUDGETS), 2350);
+  assert.equal(sumBudgetAllocations({ ...DEFAULT_BUDGETS, Food: 123.45 }), 1873.45);
+  assert.equal(sumBudgetAllocations({ Food: 0.1, Other: 0.2 }), 0.3);
+});
+
+test('legacy historical snapshots migrate to their recorded category total', () => {
+  const old = reconcile([expense('old', 25)]);
+  assert.deepEqual(reconcileMonthlyBudgetHistory(old, {}, old, 4000), { '2026-12': 2350 });
+});
+
+test('newly closed months use recurring limit, preserve existing limits including zero', () => {
+  const old = reconcile([expense('old', 25)]);
+  const newer = reconcile([expense('old', 15), expense('earlier', 5, '2026-11-15')], old);
+  assert.deepEqual(reconcileMonthlyBudgetHistory(newer, {'2026-12': 0}, old, 4000),
+    {'2026-12': 0, '2026-11': 4000});
+  assert.deepEqual(reconcileMonthlyBudgetHistory({}, {'2026-12': 4000}, old, 5000), {});
 });

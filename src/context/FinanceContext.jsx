@@ -1,6 +1,9 @@
 import { useState, useEffect } from "react";
 import { FinanceContext } from "./useFinance";
-import { DEFAULT_BUDGETS, currentMonthKey, reconcileBudgetHistory } from "./financeData";
+import {
+  DEFAULT_BUDGETS, currentMonthKey, reconcileBudgetHistory,
+  parseBudgetAmount, sumBudgetAllocations, reconcileMonthlyBudgetHistory,
+} from "./financeData";
 
 function readStored(key, fallback) {
   try {
@@ -25,11 +28,14 @@ function initialLedger() {
         : fallback,
     ]),
   );
+  const previousHistory = readStored("ft_budget_history", {});
+  const monthlyBudget = parseBudgetAmount(readStored("ft_monthly_budget", null))
+    ?? sumBudgetAllocations(budgets);
+  const budgetHistory = reconcileBudgetHistory(transactions, budgets, previousHistory, currentMonthKey());
   return {
-    transactions,
-    budgets,
-    budgetHistory: reconcileBudgetHistory(
-      transactions, budgets, readStored("ft_budget_history", {}), currentMonthKey(),
+    transactions, budgets, monthlyBudget, budgetHistory,
+    monthlyBudgetHistory: reconcileMonthlyBudgetHistory(
+      budgetHistory, readStored("ft_monthly_budget_history", {}), previousHistory, monthlyBudget,
     ),
   };
 }
@@ -42,12 +48,12 @@ export function FinanceProvider({ children }) {
     () => localStorage.getItem("ft_onboarded") === "true",
   );
   const [ledger, setLedger] = useState(initialLedger);
-  const { transactions, budgets, budgetHistory } = ledger;
+  const { transactions, budgets, monthlyBudget, budgetHistory, monthlyBudgetHistory } = ledger;
   const [goals, setGoals] = useState(() => {
     const stored = readStored("ft_goals", []);
     return Array.isArray(stored) ? stored : [];
   });
-  const [currentMonth, setCurrentMonth] = useState(currentMonthKey);
+  const [currentMonth, setSelectedMonth] = useState(currentMonthKey);
 
   // Reconcile transactions and their historical totals in one state update.
   function updateLedger(update) {
@@ -56,14 +62,28 @@ export function FinanceProvider({ children }) {
       const historyBeforeUpdate = reconcileBudgetHistory(
         prev.transactions, prev.budgets, prev.budgetHistory, month,
       );
+      const limitsBeforeUpdate = reconcileMonthlyBudgetHistory(
+        historyBeforeUpdate, prev.monthlyBudgetHistory, prev.budgetHistory, prev.monthlyBudget,
+      );
       const next = update(prev);
+      const updatedHistory = reconcileBudgetHistory(
+        next.transactions, next.budgets, historyBeforeUpdate, month,
+      );
       return {
         ...next,
-        budgetHistory: reconcileBudgetHistory(
-          next.transactions, next.budgets, historyBeforeUpdate, month,
+        budgetHistory: updatedHistory,
+        monthlyBudgetHistory: reconcileMonthlyBudgetHistory(
+          updatedHistory, limitsBeforeUpdate, historyBeforeUpdate, next.monthlyBudget,
         ),
       };
     });
+  }
+
+  function setCurrentMonth(month) {
+    // A tab can stay open across a month boundary; reconcile the newly closed
+    // month before switching the displayed period.
+    updateLedger((prev) => prev);
+    setSelectedMonth(month);
   }
 
   // Persist to localStorage
@@ -78,6 +98,14 @@ export function FinanceProvider({ children }) {
   useEffect(() => {
     localStorage.setItem("ft_budgets", JSON.stringify(budgets));
   }, [budgets]);
+
+  useEffect(() => {
+    localStorage.setItem("ft_monthly_budget", JSON.stringify(monthlyBudget));
+  }, [monthlyBudget]);
+
+  useEffect(() => {
+    localStorage.setItem("ft_monthly_budget_history", JSON.stringify(monthlyBudgetHistory));
+  }, [monthlyBudgetHistory]);
 
   useEffect(() => {
     if (userName) localStorage.setItem("ft_name", userName);
@@ -102,7 +130,12 @@ export function FinanceProvider({ children }) {
   const totalSpent = monthTransactions
     .filter((t) => t.type === "expense")
     .reduce((s, t) => s + t.amount, 0);
-  const totalBudget = Object.values(budgets).reduce((s, v) => s + v, 0);
+  const isCurrentBudgetMonth = currentMonth === currentMonthKey();
+  const selectedBudgetHistory = budgetHistory[currentMonth];
+  const selectedBudgets = isCurrentBudgetMonth ? budgets : selectedBudgetHistory
+    ? Object.fromEntries(Object.entries(selectedBudgetHistory).map(([cat, value]) => [cat, value.budget]))
+    : null;
+  const totalBudget = isCurrentBudgetMonth ? monthlyBudget : monthlyBudgetHistory[currentMonth] ?? null;
 
   // Transaction actions
   function addTransaction(tx) {
@@ -123,11 +156,15 @@ export function FinanceProvider({ children }) {
     updateLedger((prev) => ({ ...prev, transactions: [] }));
   }
   function resetApp() {
-    setLedger({ transactions: [], budgets: DEFAULT_BUDGETS, budgetHistory: {} });
+    setLedger({
+      transactions: [], budgets: DEFAULT_BUDGETS,
+      monthlyBudget: sumBudgetAllocations(DEFAULT_BUDGETS),
+      budgetHistory: {}, monthlyBudgetHistory: {},
+    });
     setGoals([]);
     setUserName("");
     setOnboarded(false);
-    setCurrentMonth(currentMonthKey());
+    setSelectedMonth(currentMonthKey());
   }
 
   // Goal actions
@@ -150,9 +187,19 @@ export function FinanceProvider({ children }) {
 
   // Budget actions
   function updateBudget(category, amount) {
+    const value = parseBudgetAmount(amount);
+    if (!isCurrentBudgetMonth || !Object.hasOwn(DEFAULT_BUDGETS, category) || value === null) return false;
     updateLedger((prev) => ({
-      ...prev, budgets: { ...prev.budgets, [category]: amount },
+      ...prev, budgets: { ...prev.budgets, [category]: value },
     }));
+    return true;
+  }
+
+  function updateMonthlyBudget(amount) {
+    const value = parseBudgetAmount(amount);
+    if (!isCurrentBudgetMonth || value === null) return false;
+    updateLedger((prev) => ({ ...prev, monthlyBudget: value }));
+    return true;
   }
 
   return (
@@ -173,9 +220,12 @@ export function FinanceProvider({ children }) {
         addGoal,
         addFundsToGoal,
         deleteGoal,
-        budgets,
+        budgets: selectedBudgets,
         updateBudget,
+        updateMonthlyBudget,
         budgetHistory,
+        monthlyBudgetHistory,
+        isCurrentBudgetMonth,
         totalIncome,
         totalSpent,
         totalBudget,

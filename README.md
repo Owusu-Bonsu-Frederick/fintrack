@@ -4,6 +4,8 @@ A browser-based personal finance dashboard for managing income, expenses, budget
 
 FinTrack brings everyday financial records and planning into a single workspace. It runs as a React application and stores records locally in the browser, without requiring a backend account or bank integration.
 
+**[Try the live demo on Netlify](https://fintrack-fob.netlify.app/)**
+
 ## Features
 
 - **Dashboard:** monthly income, spending and net savings, six-month income and expense trends, category breakdowns and recent transactions.

@@ -11,7 +11,7 @@ FinTrack brings everyday financial records and planning into a single workspace.
 - **Dashboard:** monthly income, spending and net savings, six-month income and expense trends, category breakdowns and recent transactions.
 - **Transactions:** record income and expenses, select categories, filter by month or category and delete individual records.
 - **Analytics:** daily spending, average daily expenditure, top spending category and savings rate for the selected month.
-- **Budgets:** configurable category limits, spending progress and historical monthly snapshots.
+- **Budgets:** an independent editable monthly spending limit, category allocations, unallocated and overallocated amounts, spending progress and historical monthly snapshots.
 - **Savings goals:** set targets, record contributions and track progress.
 - **Data management:** delete transactions for a specific month, clear transaction history without losing goals or budget settings, or reset FinTrack's own data.
 
@@ -112,7 +112,7 @@ npm test
 
 `npm test` builds the application before running calculation and integration tests. To run only calculation tests, use `npm run test:unit`.
 
-The regression suite checks financial data consistency, month boundaries (including leap years), the preservation of savings goals and budgets, legacy sample cleanup and scoped application reset. Integration tests exercise the production JavaScript bundle in JSDOM; they do not replace real browser visual testing.
+The regression suite checks financial data consistency, month boundaries (including leap years), the preservation of savings goals and budgets, independent monthly limits and allocation warnings, legacy sample cleanup and scoped application reset. Integration tests exercise the production JavaScript bundle in JSDOM; they do not replace real browser visual testing.
 
 The CI workflow is configured to run on pull requests into `main`, pushes to `main` and manual runs.
 
@@ -121,8 +121,8 @@ The CI workflow is configured to run on pull requests into `main`, pushes to `ma
 - Records are stored in the current browser profile. There is no server-side account, synchronisation or automatic backup.
 - Clearing browser site data can permanently remove records. There is currently no export/import facility.
 - Local storage is not encrypted by FinTrack. Do not treat it as a secure vault.
-- Historical expenditure is calculated from the remaining transactions. Recorded budget limits are retained while historical transactions exist; removing all transactions for a month removes its transaction-derived snapshot.
-- Budgets start with suggested category limits, which users can customise.
+- Historical expenditure is calculated from the remaining transactions. Recorded overall and category limits are retained while historical transactions exist; removing all transactions for a month removes its transaction-derived snapshot. Historical budgets are read-only.
+- Budgets start with suggested category limits. The initial monthly limit equals the sum of the existing category limits and can be edited independently from **Budgets → Edit monthly budget**. The monthly spending limit and allocations carry forward until changed; allocating more than the overall limit shows a warning without changing the saved plan.
 - FinTrack uses Ghana cedis and does not connect to banks, execute payments or provide financial advice.
 
 ## Author

@@ -26,9 +26,10 @@ const NAV = [
 ]
 
 function SidebarContent({ page, setPage, onClose }) {
-  const { totalBudget, totalSpent } = useFinance()
-  const pct       = totalBudget > 0 ? Math.min(Math.round((totalSpent / totalBudget) * 100), 100) : 0
-  const overBudget = totalSpent > totalBudget && totalBudget > 0
+  const { totalBudget, totalSpent, currentMonth } = useFinance()
+  const usedPct   = totalBudget > 0 ? Math.round((totalSpent / totalBudget) * 100) : null
+  const pct       = usedPct === null ? (totalBudget === 0 && totalSpent > 0 ? 100 : 0) : Math.min(usedPct, 100)
+  const overBudget = totalBudget !== null && totalSpent > totalBudget
 
   return (
     <div className="flex flex-col h-full bg-[#0F1D35]">
@@ -85,14 +86,20 @@ function SidebarContent({ page, setPage, onClose }) {
       {/* Budget widget */}
       <div className="mx-4 mb-6 bg-[#FF6B6B]/10 border border-[#FF6B6B]/25 rounded-xl p-4">
         <p className="text-[11px] uppercase tracking-widest text-[#FF6B6B] mb-2">
-          Monthly budget
+          Monthly budget · {currentMonth}
         </p>
         <p className="text-xl font-semibold text-[#F7F6F2] mb-0.5">
-          GH₵ {totalBudget.toLocaleString()}
+          {totalBudget === null ? 'Not recorded' : `GH₵ ${totalBudget.toLocaleString()}`}
         </p>
         <p className="text-xs text-[#7A94B8]">
-          GH₵ {totalSpent.toLocaleString()} spent · {pct}%
+          GH₵ {totalSpent.toLocaleString()} spent{usedPct === null ? '' : ` · ${usedPct}%`}{overBudget ? ' · Over budget' : ''}
         </p>
+        <button
+          onClick={() => { setPage('budgets'); onClose?.() }}
+          className="text-xs text-[#F7F6F2] mt-2 underline hover:text-[#FF6B6B]"
+        >
+          Manage budget
+        </button>
         <div className="h-1 bg-white/10 rounded-full mt-3 overflow-hidden">
           <div
             className="h-full rounded-full transition-all duration-500"

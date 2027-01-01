@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useFinance } from "../context/useFinance";
+import { currentMonthKey, parseBudgetAmount, sumBudgetAllocations } from "../context/financeData";
 
 const CATEGORIES = ["Housing", "Food", "Transport", "Utilities", "Other"];
 const CAT_COLORS = {
@@ -33,14 +34,44 @@ export default function Budgets() {
   const {
     budgets,
     updateBudget,
+    updateMonthlyBudget,
+    totalBudget,
+    totalSpent,
+    isCurrentBudgetMonth,
+    monthlyBudgetHistory,
     monthTransactions,
     budgetHistory,
     currentMonth,
+    setCurrentMonth,
   } = useFinance();
 
   const [editing, setEditing] = useState(null);
   const [editVal, setEditVal] = useState("");
   const [expandedMonth, setExpanded] = useState(null);
+  const [monthlyEdit, setMonthlyEdit] = useState(false);
+  const [monthlyValue, setMonthlyValue] = useState("");
+  const [error, setError] = useState("");
+  const [monthlyError, setMonthlyError] = useState("");
+  const allocated = budgets ? sumBudgetAllocations(budgets) : null;
+  const allocationBalance = allocated === null || totalBudget === null ? null
+    : Math.round((totalBudget - allocated) * 100) / 100;
+  const spentBalance = totalBudget === null ? null : Math.round((totalBudget - totalSpent) * 100) / 100;
+
+  function editMonthly() {
+    setMonthlyValue(String(totalBudget));
+    setMonthlyError("");
+    setMonthlyEdit(true);
+  }
+
+  function saveMonthly() {
+    const amount = parseBudgetAmount(monthlyValue);
+    if (amount === null || !updateMonthlyBudget(amount)) {
+      setMonthlyError("Enter a valid non-negative amount with up to two decimal places.");
+      return;
+    }
+    setMonthlyEdit(false);
+    setMonthlyError("");
+  }
 
   const spent = CATEGORIES.reduce((acc, cat) => {
     acc[cat] = monthTransactions
@@ -52,10 +83,15 @@ export default function Budgets() {
   function startEdit(cat) {
     setEditing(cat);
     setEditVal(budgets[cat]);
+    setError("");
   }
   function saveEdit(cat) {
-    const val = Number(editVal);
-    if (!isNaN(val) && val > 0) updateBudget(cat, val);
+    const val = parseBudgetAmount(editVal);
+    if (val === null || !updateBudget(cat, val)) {
+      setError("Enter a valid non-negative amount with up to two decimal places.");
+      return;
+    }
+    setError("");
     setEditing(null);
   }
 
@@ -69,8 +105,59 @@ export default function Budgets() {
         Budgets
       </h1>
 
-      {/* Current month */}
-      <div className="bg-white border border-[#E8E3DB] rounded-2xl p-4 sm:p-6">
+      <section className="bg-white border border-[#E8E3DB] rounded-2xl p-4 sm:p-6 space-y-4" aria-labelledby="monthly-budget-heading">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 id="monthly-budget-heading" className="text-xs uppercase tracking-widest text-[#6B7A8D] mb-2">
+              Monthly budget · {formatMonth(currentMonth)}
+            </h2>
+            <p className="text-3xl font-semibold text-[#0F1D35]">
+              {totalBudget === null ? "Not recorded" : `GH₵ ${totalBudget.toLocaleString()}`}
+            </p>
+            {isCurrentBudgetMonth && <p className="mt-1 text-xs text-[#6B7A8D]">Set a monthly spending limit. It carries forward until you change it.</p>}
+          </div>
+          {isCurrentBudgetMonth ? (
+            !monthlyEdit && <button onClick={editMonthly} className="px-3 py-2 rounded-xl bg-[#0F1D35] text-white text-sm">Edit monthly budget</button>
+          ) : (
+            <button onClick={() => setCurrentMonth(currentMonthKey())} className="px-3 py-2 rounded-xl bg-[#0F1D35] text-white text-sm">Go to current month</button>
+          )}
+        </div>
+        {isCurrentBudgetMonth && monthlyEdit && (
+          <div className="space-y-2">
+            <label htmlFor="monthly-budget-input" className="text-sm font-medium text-[#0F1D35]">Monthly limit (GH₵)</label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input id="monthly-budget-input" type="number" min="0" step="0.01"
+                value={monthlyValue} onChange={e => { setMonthlyValue(e.target.value); setMonthlyError(""); }}
+                onKeyDown={e => { if (e.key === "Enter") saveMonthly(); }}
+                autoFocus className="w-full sm:w-48 border border-[#E8E3DB] rounded-xl p-2 text-sm outline-none focus:border-[#FF6B6B]" />
+              <button onClick={saveMonthly} className="px-3 py-2 bg-[#FF6B6B] text-white rounded-xl text-sm">Save monthly budget</button>
+              <button onClick={() => { setMonthlyEdit(false); setMonthlyError(""); }} className="px-3 py-2 border border-[#E8E3DB] rounded-xl text-sm">Cancel</button>
+            </div>
+            {monthlyError && <p role="alert" className="text-sm text-[#B91C1C]">{monthlyError}</p>}
+          </div>
+        )}
+        {totalBudget !== null && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="bg-[#F7F6F2] p-3 rounded-xl">
+              <p className="text-xs text-[#6B7A8D]">Category allocations</p>
+              <p className="font-semibold text-[#0F1D35]">GH₵ {allocated.toLocaleString()}</p>
+            </div>
+            <div className="bg-[#F7F6F2] p-3 rounded-xl">
+              <p className="text-xs text-[#6B7A8D]">{allocationBalance < 0 ? "Overallocated" : "Unallocated"}</p>
+              <p className={`font-semibold ${allocationBalance < 0 ? "text-[#B91C1C]" : "text-[#0F1D35]"}`}>GH₵ {Math.abs(allocationBalance).toLocaleString()}</p>
+            </div>
+            <div className="bg-[#F7F6F2] p-3 rounded-xl">
+              <p className="text-xs text-[#6B7A8D]">{spentBalance < 0 ? "Over monthly limit" : "Remaining to spend"}</p>
+              <p className={`font-semibold ${spentBalance < 0 ? "text-[#B91C1C]" : "text-[#0F1D35]"}`}>GH₵ {Math.abs(spentBalance).toLocaleString()}</p>
+            </div>
+          </div>
+        )}
+        {allocationBalance < 0 && <p role="status" className="text-sm text-[#B91C1C]">Category allocations exceed your monthly budget. Adjust the categories or monthly limit to balance your plan.</p>}
+        {!isCurrentBudgetMonth && <p className="text-xs text-[#6B7A8D]">Historical budgets are read-only. Edit the current month's budget to change your recurring limits.</p>}
+      </section>
+
+      {/* Category budgets */}
+      {budgets && <div className="bg-white border border-[#E8E3DB] rounded-2xl p-4 sm:p-6">
         <p className="text-xs uppercase tracking-widest text-[#9AA5B4] mb-6">
           {formatMonth(currentMonth)} · category budgets
         </p>
@@ -80,8 +167,8 @@ export default function Budgets() {
             const budget = budgets[cat] || 0;
             const s = spent[cat] || 0;
             const pct =
-              budget > 0 ? Math.min(Math.round((s / budget) * 100), 100) : 0;
-            const over = s > budget && budget > 0;
+              budget > 0 ? Math.min(Math.round((s / budget) * 100), 100) : s > 0 ? 100 : 0;
+            const over = s > budget;
             const nearly = pct >= 80 && !over;
             const color = CAT_COLORS[cat];
 
@@ -110,9 +197,10 @@ export default function Budgets() {
                     >
                       {over ? "Over" : nearly ? "Nearly full" : "On track"}
                     </span>
-                    {editing !== cat && (
+                    {isCurrentBudgetMonth && editing !== cat && (
                       <button
                         onClick={() => startEdit(cat)}
+                        aria-label={`Edit ${cat} budget`}
                         className="text-xs text-[#9AA5B4] hover:text-[#FF6B6B] transition-colors"
                       >
                         Edit
@@ -131,13 +219,15 @@ export default function Budgets() {
                   />
                 </div>
 
-                {editing === cat ? (
+                {isCurrentBudgetMonth && editing === cat ? (
                   <div className="flex items-center gap-2 mt-2">
                     <span className="text-xs text-[#9AA5B4]">New limit:</span>
                     <input
                       type="number"
+                      aria-label={`${cat} budget (GH₵)`}
+                      min="0" step="0.01"
                       value={editVal}
-                      onChange={(e) => setEditVal(e.target.value)}
+                      onChange={(e) => { setEditVal(e.target.value); setError(""); }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") saveEdit(cat);
                       }}
@@ -164,11 +254,12 @@ export default function Budgets() {
                     {budget.toLocaleString()} budget
                   </p>
                 )}
+                {editing === cat && error && <p role="alert" className="mt-2 text-sm text-[#B91C1C]">{error}</p>}
               </div>
             );
           })}
         </div>
-      </div>
+      </div>}
 
       {/* Budget history */}
       <div>
@@ -207,10 +298,7 @@ export default function Budgets() {
             {historyMonths.map((month) => {
               const snap = budgetHistory[month];
               const isOpen = expandedMonth === month;
-              const totalBud = Object.values(snap).reduce(
-                (s, v) => s + (v.budget || 0),
-                0,
-              );
+              const totalBud = monthlyBudgetHistory[month];
               const totalSpt = Object.values(snap).reduce(
                 (s, v) => s + (v.spent || 0),
                 0,
@@ -287,8 +375,8 @@ export default function Budgets() {
                                 Math.round((d.spent / d.budget) * 100),
                                 100,
                               )
-                            : 0;
-                        const over = d.spent > d.budget && d.budget > 0;
+                            : d.spent > 0 ? 100 : 0;
+                        const over = d.spent > d.budget;
                         const cdiff = Math.abs(d.budget - d.spent);
                         const color = CAT_COLORS[cat];
 

@@ -148,7 +148,7 @@ test('savings goal creation and funds persist', async t => {
 test('clear-all cancellation preserves data; confirmation clears only transaction history', async t => {
   const app = await mount(t, {
     ft_transactions: [expense('a', 10), expense('b', 20, previousDate)],
-    ft_goals: [goal], ft_budgets: { ...budget, Food: 123 },
+    ft_goals: [goal], ft_budgets: { ...budget, Food: 123 }, ft_monthly_budget: 4000,
   });
   await app.click('Settings');
   await app.click('Clear all');
@@ -158,6 +158,8 @@ test('clear-all cancellation preserves data; confirmation clears only transactio
   await app.click('Yes, clear all');
   await waitFor(() => app.stored('ft_transactions').length === 0, 'transactions cleared');
   assert.deepEqual(app.stored('ft_budget_history'), {});
+  assert.deepEqual(app.stored('ft_monthly_budget_history'), {});
+  assert.equal(app.stored('ft_monthly_budget'), 4000);
   assert.deepEqual(app.stored('ft_goals'), [goal]);
   assert.equal(app.stored('ft_budgets').Food, 123);
   assert.equal(app.w.localStorage.getItem('ft_name'), 'Test User');
@@ -208,6 +210,7 @@ test('reset restores FinTrack defaults and leaves unrelated origin storage intac
   const app = await mount(t, {
     ft_transactions: [expense('a', 10, previousDate)],
     ft_goals: [goal], ft_budgets: { ...budget, Food: 123 },
+    ft_monthly_budget: 4000, ft_monthly_budget_history: { [previousMonth]: 3000 },
     'unrelated-key': 'keep',
   });
   await app.click('Settings');
@@ -217,6 +220,119 @@ test('reset restores FinTrack defaults and leaves unrelated origin storage intac
   assert.deepEqual(app.stored('ft_goals'), []);
   assert.deepEqual(app.stored('ft_budget_history'), {});
   assert.deepEqual(app.stored('ft_budgets'), budget);
+  assert.equal(app.stored('ft_monthly_budget'), 2350);
+  assert.deepEqual(app.stored('ft_monthly_budget_history'), {});
   assert.equal(app.w.localStorage.getItem('ft_name'), null);
   assert.equal(app.w.localStorage.getItem('unrelated-key'), 'keep');
+});
+
+const monthlyInput = '#monthly-budget-input';
+
+async function editMonthly(app, value) {
+  await app.click('Edit monthly budget');
+  await app.input(monthlyInput, value);
+  await app.click('Save monthly budget');
+}
+
+test('existing users migrate their customised category total without altering other records', async t => {
+  const app = await mount(t, {
+    ft_budgets: { ...budget, Food: 123.45 }, ft_goals: [goal],
+    ft_transactions: [expense('keep', 25)],
+  });
+  await waitFor(() => app.stored('ft_monthly_budget') !== null, 'monthly budget migrated');
+  assert.equal(app.stored('ft_monthly_budget'), 1873.45);
+  assert.equal(app.stored('ft_budgets').Food, 123.45);
+  assert.deepEqual(app.stored('ft_goals'), [goal]);
+  assert.deepEqual(app.stored('ft_transactions'), [expense('keep', 25)]);
+});
+
+test('overall budget can be edited without changing allocations; sidebar reflects it', async t => {
+  const app = await mount(t);
+  await app.click('Manage budget');
+  await editMonthly(app, '4000.50');
+  await waitFor(() => app.stored('ft_monthly_budget') === 4000.5, 'new limit persisted');
+  assert.deepEqual(app.stored('ft_budgets'), budget);
+  assert.match(app.body(), /UnallocatedGH₵ 1,650.5/);
+  assert.match(app.body(), /Monthly budget · \d{4}-\d{2}GH₵ 4,000.5/);
+  const restored = await mount(t, {ft_monthly_budget: app.stored('ft_monthly_budget'), ft_budgets: app.stored('ft_budgets')});
+  await restored.click('Budgets');
+  assert.match(restored.body(), /UnallocatedGH₵ 1,650.5/);
+});
+
+test('category adjustment can be zero and does not change the overall budget', async t => {
+  const app = await mount(t, {ft_monthly_budget: 4000});
+  await app.click('Budgets');
+  app.w.document.querySelector('[aria-label="Edit Food budget"]').click();
+  await app.input('[aria-label="Food budget (GH₵)"]', '0');
+  await app.click('Save');
+  await waitFor(() => app.stored('ft_budgets').Food === 0, 'category updated');
+  assert.equal(app.stored('ft_monthly_budget'), 4000);
+  assert.match(app.body(), /UnallocatedGH₵ 2,250/);
+});
+
+test('overallocated plan warns without changing category limits or spending', async t => {
+  const app = await mount(t, {ft_transactions: [expense('keep', 25)]});
+  await app.click('Budgets');
+  await editMonthly(app, '1000');
+  await waitFor(() => app.stored('ft_monthly_budget') === 1000, 'lower budget saved');
+  assert.match(app.body(), /OverallocatedGH₵ 1,350/);
+  assert.match(app.body(), /Category allocations exceed your monthly budget/);
+  assert.deepEqual(app.stored('ft_budgets'), budget);
+  assert.deepEqual(app.stored('ft_transactions'), [expense('keep', 25)]);
+});
+
+test('invalid input does not replace a saved monthly limit; cancellation preserves it', async t => {
+  const app = await mount(t, {ft_monthly_budget: 4000});
+  await app.click('Budgets');
+  await app.click('Edit monthly budget');
+  for (const value of ['-1', '12.345', '']) {
+    await app.input(monthlyInput, value);
+    await app.click('Save monthly budget');
+    assert.match(app.body(), /Enter a valid non-negative amount/);
+    assert.equal(app.stored('ft_monthly_budget'), 4000);
+  }
+  await app.click('Cancel');
+  assert.equal(app.stored('ft_monthly_budget'), 4000);
+});
+
+test('zero monthly limit reports spending over budget without dividing by zero', async t => {
+  const app = await mount(t, {ft_transactions: [expense('keep', 25)]});
+  await app.click('Budgets');
+  await editMonthly(app, '0');
+  await waitFor(() => app.stored('ft_monthly_budget') === 0, 'zero budget saved');
+  assert.match(app.body(), /Over monthly limitGH₵ 25/);
+  assert.doesNotMatch(app.body(), /Infinity|NaN/);
+});
+
+test('legacy history uses recorded limits, and changing recurring budget leaves them unchanged', async t => {
+  const app = await mount(t, {
+    ft_transactions: [expense('older', 20, previousDate)],
+    ft_budget_history: { [previousMonth]: { Food: { budget: 123, spent: 20 } } },
+  });
+  await waitFor(() => app.stored('ft_monthly_budget_history') !== null, 'historical overall limit migrated');
+  assert.equal(app.stored('ft_monthly_budget_history')[previousMonth], 1873);
+  await app.click('Budgets');
+  await editMonthly(app, '4000');
+  await waitFor(() => app.stored('ft_monthly_budget') === 4000, 'new recurring limit');
+  assert.equal(app.stored('ft_monthly_budget_history')[previousMonth], 1873);
+  await app.click('Dashboard');
+  await app.selectMonth(previousMonth);
+  await app.click('Budgets');
+  assert.equal(app.button('Edit monthly budget'), undefined);
+  assert.match(app.body(), /Historical budgets are read-only/);
+  assert.match(app.body(), /Monthly budget · \d{4}-\d{2}GH₵ 1,873/);
+  await app.click('Go to current month');
+  assert.ok(app.button('Edit monthly budget'));
+});
+
+test('historical month deletion removes the corresponding overall limit, retaining current budget', async t => {
+  const app = await mount(t, {
+    ft_transactions: [expense('older', 20, previousDate)],
+    ft_monthly_budget: 4000, ft_monthly_budget_history: { [previousMonth]: 3000 },
+  });
+  await app.click('Settings');
+  await app.click('Delete month');
+  await waitFor(() => app.stored('ft_transactions').length === 0, 'historical month removed');
+  assert.deepEqual(app.stored('ft_monthly_budget_history'), {});
+  assert.equal(app.stored('ft_monthly_budget'), 4000);
 });

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useFinance } from "../context/FinanceContext";
+import { useFinance } from "../context/useFinance";
 
 const CATEGORIES = ["Housing", "Food", "Transport", "Utilities", "Other"];
 const CAT_COLORS = {

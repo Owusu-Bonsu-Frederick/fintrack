@@ -1,4 +1,4 @@
-import { useFinance } from "../context/FinanceContext";
+import { useFinance } from "../context/useFinance";
 import {
   BarChart,
   Bar,
@@ -150,25 +150,26 @@ export default function Dashboard({ onAddClick }) {
           {
             label: "Income",
             value: `GH₵ ${totalIncome.toLocaleString()}`,
-            change: "+12%",
-            up: true,
+            change: "Selected month",
+            neutral: true,
           },
           {
             label: "Spent",
             value: `GH₵ ${totalSpent.toLocaleString()}`,
-            change: "-8%",
-            up: false,
+            change: "Selected month",
+            neutral: true,
           },
           {
             label: "Savings",
             value: `GH₵ ${savings.toLocaleString()}`,
-            change: `${savingsRate}% rate`,
-            up: true,
+            change: totalIncome > 0 ? `${savingsRate}% rate` : "No income recorded",
+            neutral: totalIncome === 0,
+            up: savings >= 0,
           },
           {
             label: "Transactions",
             value: monthTransactions.length,
-            change: "This month",
+            change: "Selected month",
             neutral: true,
           },
         ].map((s) => (

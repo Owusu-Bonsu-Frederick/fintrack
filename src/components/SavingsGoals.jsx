@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useFinance } from '../context/FinanceContext'
+import { useFinance } from '../context/useFinance'
 
 const GOAL_COLORS = ['#FF6B6B','#3B82F6','#22C55E','#FBBF24','#A78BFA','#F97316']
 

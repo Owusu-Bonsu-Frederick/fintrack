@@ -1,26 +1,38 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import { useState, useEffect } from "react";
+import { FinanceContext } from "./useFinance";
+import { DEFAULT_BUDGETS, currentMonthKey, reconcileBudgetHistory } from "./financeData";
 
-const FinanceContext = createContext();
+function readStored(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
 
-const EXAMPLE_TRANSACTION = {
-  id: "example-1",
-  name: "Salary deposit",
-  category: "Income",
-  amount: 5400,
-  type: "income",
-  date: new Date().toISOString().split("T")[0],
-  isExample: true,
-};
-
-const DEFAULT_BUDGETS = {
-  Housing: 800,
-  Food: 600,
-  Transport: 300,
-  Utilities: 250,
-  Other: 400,
-};
-
-const CATS = ["Housing", "Food", "Transport", "Utilities", "Other"];
+function initialLedger() {
+  const storedTransactions = readStored("ft_transactions", []);
+  // Remove only the known legacy sample, never ordinary transactions.
+  const transactions = Array.isArray(storedTransactions)
+    ? storedTransactions.filter((t) => !(t.id === "example-1" && t.isExample === true))
+    : [];
+  const storedBudgets = readStored("ft_budgets", DEFAULT_BUDGETS);
+  const budgets = Object.fromEntries(
+    Object.entries(DEFAULT_BUDGETS).map(([category, fallback]) => [
+      category,
+      Number.isFinite(storedBudgets?.[category]) && storedBudgets[category] >= 0
+        ? storedBudgets[category]
+        : fallback,
+    ]),
+  );
+  return {
+    transactions,
+    budgets,
+    budgetHistory: reconcileBudgetHistory(
+      transactions, budgets, readStored("ft_budget_history", {}), currentMonthKey(),
+    ),
+  };
+}
 
 export function FinanceProvider({ children }) {
   const [userName, setUserName] = useState(
@@ -29,45 +41,30 @@ export function FinanceProvider({ children }) {
   const [onboarded, setOnboarded] = useState(
     () => localStorage.getItem("ft_onboarded") === "true",
   );
-  const [transactions, setTransactions] = useState(() => {
-    try {
-      return (
-        JSON.parse(localStorage.getItem("ft_transactions")) || [
-          EXAMPLE_TRANSACTION,
-        ]
-      );
-    } catch {
-      return [EXAMPLE_TRANSACTION];
-    }
-  });
+  const [ledger, setLedger] = useState(initialLedger);
+  const { transactions, budgets, budgetHistory } = ledger;
   const [goals, setGoals] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("ft_goals")) || [];
-    } catch {
-      return [];
-    }
+    const stored = readStored("ft_goals", []);
+    return Array.isArray(stored) ? stored : [];
   });
-  const [budgets, setBudgets] = useState(() => {
-    try {
-      const stored = JSON.parse(localStorage.getItem("ft_budgets"));
-      if (!stored || typeof Object.values(stored)[0] !== "number")
-        return DEFAULT_BUDGETS;
-      return stored;
-    } catch {
-      return DEFAULT_BUDGETS;
-    }
-  });
-  const [budgetHistory, setBudgetHistory] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("ft_budget_history")) || {};
-    } catch {
-      return {};
-    }
-  });
-  const [currentMonth, setCurrentMonth] = useState(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  });
+  const [currentMonth, setCurrentMonth] = useState(currentMonthKey);
+
+  // Reconcile transactions and their historical totals in one state update.
+  function updateLedger(update) {
+    const month = currentMonthKey();
+    setLedger((prev) => {
+      const historyBeforeUpdate = reconcileBudgetHistory(
+        prev.transactions, prev.budgets, prev.budgetHistory, month,
+      );
+      const next = update(prev);
+      return {
+        ...next,
+        budgetHistory: reconcileBudgetHistory(
+          next.transactions, next.budgets, historyBeforeUpdate, month,
+        ),
+      };
+    });
+  }
 
   // Persist to localStorage
   useEffect(() => {
@@ -84,6 +81,7 @@ export function FinanceProvider({ children }) {
 
   useEffect(() => {
     if (userName) localStorage.setItem("ft_name", userName);
+    else localStorage.removeItem("ft_name");
   }, [userName]);
 
   useEffect(() => {
@@ -93,40 +91,6 @@ export function FinanceProvider({ children }) {
   useEffect(() => {
     localStorage.setItem("ft_budget_history", JSON.stringify(budgetHistory));
   }, [budgetHistory]);
-
-  // Auto-snapshot past months that have transactions but no snapshot yet
-  useEffect(() => {
-    const now = new Date();
-    const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-
-    const pastMonths = [
-      ...new Set(
-        transactions
-          .map((t) => t.date.slice(0, 7))
-          .filter((m) => m < thisMonth),
-      ),
-    ];
-
-    const missing = pastMonths.filter((m) => !budgetHistory[m]);
-    if (missing.length === 0) return;
-
-    setBudgetHistory((prev) => {
-      const updated = { ...prev };
-      missing.forEach((month) => {
-        const monthTxs = transactions.filter((t) => t.date.startsWith(month));
-        updated[month] = CATS.reduce((acc, cat) => {
-          acc[cat] = {
-            budget: budgets[cat] || 0,
-            spent: monthTxs
-              .filter((t) => t.category === cat && t.type === "expense")
-              .reduce((s, t) => s + t.amount, 0),
-          };
-          return acc;
-        }, {});
-      });
-      return updated;
-    });
-  }, [transactions]);
 
   // Derived values for current month
   const monthTransactions = transactions.filter((t) =>
@@ -142,19 +106,28 @@ export function FinanceProvider({ children }) {
 
   // Transaction actions
   function addTransaction(tx) {
-    setTransactions((prev) => [{ ...tx, id: Date.now().toString() }, ...prev]);
+    const record = { ...tx, id: Date.now().toString() };
+    updateLedger((prev) => ({ ...prev, transactions: [record, ...prev.transactions] }));
   }
   function deleteTransaction(id) {
-    setTransactions((prev) => prev.filter((t) => t.id !== id));
+    updateLedger((prev) => ({
+      ...prev, transactions: prev.transactions.filter((t) => t.id !== id),
+    }));
   }
   function clearMonthTransactions(month) {
-    setTransactions((prev) => prev.filter((t) => !t.date.startsWith(month)));
+    updateLedger((prev) => ({
+      ...prev, transactions: prev.transactions.filter((t) => !t.date.startsWith(month)),
+    }));
   }
-  function clearAllData() {
-    setTransactions([EXAMPLE_TRANSACTION]);
+  function clearAllTransactions() {
+    updateLedger((prev) => ({ ...prev, transactions: [] }));
+  }
+  function resetApp() {
+    setLedger({ transactions: [], budgets: DEFAULT_BUDGETS, budgetHistory: {} });
     setGoals([]);
-    setBudgets(DEFAULT_BUDGETS);
-    setBudgetHistory({});
+    setUserName("");
+    setOnboarded(false);
+    setCurrentMonth(currentMonthKey());
   }
 
   // Goal actions
@@ -177,21 +150,9 @@ export function FinanceProvider({ children }) {
 
   // Budget actions
   function updateBudget(category, amount) {
-    setBudgets((prev) => ({ ...prev, [category]: amount }));
-  }
-
-  function snapshotBudgetMonth(month) {
-    const monthTxs = transactions.filter((t) => t.date.startsWith(month));
-    const snapshot = CATS.reduce((acc, cat) => {
-      acc[cat] = {
-        budget: budgets[cat] || 0,
-        spent: monthTxs
-          .filter((t) => t.category === cat && t.type === "expense")
-          .reduce((s, t) => s + t.amount, 0),
-      };
-      return acc;
-    }, {});
-    setBudgetHistory((prev) => ({ ...prev, [month]: snapshot }));
+    updateLedger((prev) => ({
+      ...prev, budgets: { ...prev.budgets, [category]: amount },
+    }));
   }
 
   return (
@@ -206,7 +167,8 @@ export function FinanceProvider({ children }) {
         addTransaction,
         deleteTransaction,
         clearMonthTransactions,
-        clearAllData,
+        clearAllTransactions,
+        resetApp,
         goals,
         addGoal,
         addFundsToGoal,
@@ -214,7 +176,6 @@ export function FinanceProvider({ children }) {
         budgets,
         updateBudget,
         budgetHistory,
-        snapshotBudgetMonth,
         totalIncome,
         totalSpent,
         totalBudget,
@@ -225,8 +186,4 @@ export function FinanceProvider({ children }) {
       {children}
     </FinanceContext.Provider>
   );
-}
-
-export function useFinance() {
-  return useContext(FinanceContext);
 }

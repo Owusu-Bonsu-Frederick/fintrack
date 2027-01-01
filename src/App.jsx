@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { FinanceProvider, useFinance } from "./context/FinanceContext";
+import { FinanceProvider } from "./context/FinanceContext";
+import { useFinance } from "./context/useFinance";
 import Sidebar from "./components/Sidebar";
 import Dashboard from "./components/Dashboard";
 import Transactions from "./components/Transactions";
@@ -24,7 +25,7 @@ function AppInner() {
     analytics: <Analytics />,
     goals: <SavingsGoals />,
     budgets: <Budgets />,
-    settings: <Settings />,
+    settings: <Settings onReset={() => setPage("dashboard")} />,
   };
 
   return (

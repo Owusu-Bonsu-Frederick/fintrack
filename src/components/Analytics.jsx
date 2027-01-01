@@ -1,4 +1,5 @@
-import { useFinance } from "../context/FinanceContext";
+import { useFinance } from "../context/useFinance";
+import { analyticsDays } from "../context/financeData";
 import {
   BarChart,
   Bar,
@@ -17,14 +18,15 @@ const CAT_COLORS = {
 };
 
 export default function Analytics() {
-  const { monthTransactions, totalIncome, totalSpent } = useFinance();
+  const { monthTransactions, totalIncome, totalSpent, currentMonth } = useFinance();
   const savingsRate =
     totalIncome > 0
       ? Math.round(((totalIncome - totalSpent) / totalIncome) * 100)
       : 0;
+  const days = analyticsDays(currentMonth, monthTransactions);
   const avgDaily =
     monthTransactions.filter((t) => t.type === "expense").length > 0
-      ? Math.round(totalSpent / new Date().getDate())
+      ? Math.round(totalSpent / days)
       : 0;
 
   const catTotals = monthTransactions
@@ -41,11 +43,11 @@ export default function Analytics() {
   const dailyMap = monthTransactions
     .filter((t) => t.type === "expense")
     .reduce((acc, t) => {
-      const d = new Date(t.date).getDate();
+      const d = Number(t.date.slice(8, 10));
       acc[d] = (acc[d] || 0) + t.amount;
       return acc;
     }, {});
-  const dailyData = Array.from({ length: new Date().getDate() }, (_, i) => ({
+  const dailyData = Array.from({ length: days }, (_, i) => ({
     day: String(i + 1).padStart(2, "0"),
     amount: dailyMap[i + 1] || 0,
   }));
@@ -123,7 +125,7 @@ export default function Analytics() {
 
         <div className="bg-white border border-[#E8E3DB] rounded-2xl p-6">
           <p className="text-xs uppercase tracking-widest text-[#9AA5B4] mb-5">
-            Daily spending · this month
+            Daily spending · {currentMonth}
           </p>
           {dailyData.some((d) => d.amount > 0) ? (
             <ResponsiveContainer width="100%" height={180}>
@@ -157,7 +159,7 @@ export default function Analytics() {
             </ResponsiveContainer>
           ) : (
             <p className="text-sm text-[#9AA5B4] text-center py-8">
-              No expenses this month
+              No expenses in this month
             </p>
           )}
         </div>

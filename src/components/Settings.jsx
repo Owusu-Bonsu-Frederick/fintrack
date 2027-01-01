@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { useFinance } from '../context/FinanceContext'
+import { useFinance } from '../context/useFinance'
 
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun',
                 'Jul','Aug','Sep','Oct','Nov','Dec']
 
-export default function Settings() {
-  const { transactions, clearMonthTransactions, clearAllData, setUserName, setOnboarded } = useFinance()
+export default function Settings({ onReset }) {
+  const { transactions, clearMonthTransactions, clearAllTransactions, resetApp } = useFinance()
   const [confirmAll, setConfirmAll] = useState(false)
 
   // Get unique months that have transactions
@@ -18,16 +18,14 @@ export default function Settings() {
   }
 
   function handleClearAll() {
-    clearAllData()
+    clearAllTransactions()
     setConfirmAll(false)
   }
 
   function handleReset() {
-    clearAllData()
-    setUserName('')
-    setOnboarded(false)
-    localStorage.clear()
-    window.location.reload()
+    resetApp()
+    setConfirmAll(false)
+    onReset()
   }
 
   return (
@@ -89,7 +87,7 @@ export default function Settings() {
                             bg-[#FFF0F0] rounded-xl">
               <div>
                 <p className="text-sm font-medium text-[#0F1D35]">Clear all transactions</p>
-                <p className="text-xs text-[#9AA5B4]">Removes all data, keeps your name and budgets</p>
+                <p className="text-xs text-[#9AA5B4]">Removes transactions, keeps your name, budgets and savings goals</p>
               </div>
               <button
                 onClick={() => setConfirmAll(true)}
